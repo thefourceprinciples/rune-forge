@@ -9,6 +9,8 @@ import re
 import sys
 from datetime import datetime, timezone
 
+from rune_lexicon import compile_rune_envelope
+
 DARKNESS_MAX = 0.150
 
 TOOLS = [
@@ -26,6 +28,19 @@ TOOLS = [
                 "drift_mode": {"type": "boolean", "description": "True if operating in Porch Tier-H sandbox"}
             },
             "required": ["O", "E", "H", "X"]
+        }
+    },
+    {
+        "name": "compile_rune_envelope",
+        "description": "Compile a 3-Rune stave and Darkness D(t) score into a deterministic LLM system guardrail directive.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "stave": {"type": "string", "description": "3-Rune stave e.g. 'ᛡ → ᛥ → ᛪ' or 'ᛈ → ᛒ → ᛢ'"},
+                "darkness_dt": {"type": "number", "description": "Current Darkness Diagnostic D(t) score"},
+                "witness_locked": {"type": "boolean", "description": "True if Tier-1 primary witness is attached"}
+            },
+            "required": ["stave", "darkness_dt"]
         }
     },
     {
@@ -70,9 +85,11 @@ def eval_cuc(args: dict) -> dict:
         sig, status, write_ok = "ᛢ → ᛥ → ᛪ", "SEALED_ADMISSIBLE", True
 
     sha = hashlib.sha256(f"CUC|{O}|{E}|{H}|{X}|{D}|{sig}".encode("utf-8")).hexdigest()
+    envelope = compile_rune_envelope(sig, D, witness_locked=(O >= 0.99))
     return {
         "coherence_C": C, "darkness_D": D, "threshold_max": DARKNESS_MAX,
         "rune_sig": sig, "gate_status": status, "othala_write_allowed": write_ok,
+        "system_directive": envelope["system_directive"],
         "sigillum_sha256": sha,
         "protocol_spec": "https://github.io"
     }
@@ -104,6 +121,20 @@ def seal_capsule(args: dict) -> dict:
     }
 
 
+def dispatch_tool(name: str, args: dict) -> dict:
+    if name == "evaluate_cuc_gate":
+        return eval_cuc(args)
+    if name == "compile_rune_envelope":
+        return compile_rune_envelope(
+            stave=str(args.get("stave", "ᛢ → ᛥ → ᛪ")),
+            darkness_dt=float(args.get("darkness_dt", 0.08)),
+            witness_locked=bool(args.get("witness_locked", False))
+        )
+    if name == "seal_almanac_capsule":
+        return seal_capsule(args)
+    return {"error": f"Unknown tool: {name}"}
+
+
 def handle_rpc(msg: dict):
     method = msg.get("method", "")
     req_id = msg.get("id")
@@ -117,9 +148,7 @@ def handle_rpc(msg: dict):
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
     if method == "tools/call":
         params = msg.get("params", {})
-        t_name = params.get("name")
-        t_args = params.get("arguments", {})
-        out = eval_cuc(t_args) if t_name == "evaluate_cuc_gate" else seal_capsule(t_args)
+        out = dispatch_tool(params.get("name", ""), params.get("arguments", {}))
         return {"jsonrpc": "2.0", "id": req_id, "result": {
             "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]
         }}
