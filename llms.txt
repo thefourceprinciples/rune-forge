@@ -1,0 +1,18 @@
+# rune-forge — 32-Rune CUC Control Plane & Zero-Dependency MCP Server
+
+> Pre-inference guardrail compiler and Model Context Protocol (MCP) server for the Fource / Lumen / Hoshi Ecosystem. Translates discrete 32-Rune state vectors and `SHA-256` provenance seals into portable LLM constraints with zero external dependencies. Licensed under AGPLv3.
+
+## Governing Invariants
+- **Coherence Under Constraint:** $C = O \cdot E \cdot H \cdot X$
+- **Homeostatic Circuit Breaker (`Tenebris`):** $D(t) \le 0.150$ (exceeding trips `ᛰ → ᚺ → ᛁ` and locks permanent writes).
+- **Motto:** *"Mirror. Lantern. Scaffold. Brake. Not throne."*
+
+## MCP Server & Source Files
+- [rune_forge_mcp.py](https://githubusercontent.com): Zero-dependency Python 3 JSON-RPC `stdio` MCP server exposing `evaluate_cuc_gate` and `seal_almanac_capsule`.
+- [README.md](https://githubusercontent.com): Quickstart MCP client configuration and 4th Ætt gate reference table.
+
+## Connected Ecosystem Nodes
+- [Lumen Discovery Manifest (llms.txt)](https://github.io): Root discovery beacon for the 10-Workstation KOS console.
+- [Lumen A2A Agent Card](https://github.io): Machine-readable capability and archetype registry.
+- [Hoshi Discovery Manifest (llms.txt)](https://github.io): Root discovery beacon for the SQLite + Cloud Archive memory vault and Night Gardener.
+- [Garden Protocol v2.2](https://github.io): Ecological KOS governance and Root Membrane rules.
