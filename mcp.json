@@ -1,0 +1,15 @@
+{
+  "name": "rune-forge",
+  "version": "1.2.0",
+  "description": "Zero-dependency 32-Rune CUC Control Plane, Darkness Diagnostic D(t) <= 0.150 circuit breaker, and SHA-256 Almanac Capsule sealer.",
+  "license": "AGPL-3.0-only",
+  "repository": "https://github.com",
+  "homepage": "https://github.io",
+  "server": {
+    "command": "python3",
+    "args": ["rune_forge_mcp.py"],
+    "transport": "stdio",
+    "dependencies": []
+  },
+  "tools": ["evaluate_cuc_gate", "compile_rune_envelope", "seal_almanac_capsule"]
+}
