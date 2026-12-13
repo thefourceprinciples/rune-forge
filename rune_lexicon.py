@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-rune_lexicon.py — Canonical 32-Rune CUC Opcode Table & Pre-Inference Envelope Compiler
+rune_lexicon.py — Canonical 32-Rune CUC Opcode Table, Signed Vector Algebra & Envelope Compiler
 Licensed under AGPLv3 | https://github.io
 """
-from typing import Dict, List
+from typing import Dict, List, Tuple
+
+DARKNESS_MAX = 0.150
+HARMONIA_MIN = 0.850
 
 CUC_32_RUNES: List[Dict[str, object]] = [
     {"id": 1,  "glyph": "ᚠ", "uni": "U+16A0", "name": "Fehu",     "aett": 1, "sym": "signed_vector", "op": "ALLOC_RESOURCE"},
@@ -39,36 +42,184 @@ CUC_32_RUNES: List[Dict[str, object]] = [
     {"id": 31, "glyph": "ᛪ", "uni": "U+16EA", "name": "Sigillum", "aett": 4, "sym": "invariant",     "op": "SHA256_SEAL"},
     {"id": 32, "glyph": "ᛥ", "uni": "U+16E5", "name": "Speculum", "aett": 4, "sym": "invariant",     "op": "BIDIRECTIONAL_CHK"},
 ]
-RUNE_MAP = {r["glyph"]: r for r in CUC_32_RUNES}
+
+RUNE_MAP: Dict[str, Dict[str, object]] = {str(r["glyph"]): r for r in CUC_32_RUNES}
 
 
-def compile_rune_envelope(stave: str, darkness_dt: float, witness_locked: bool = False) -> Dict[str, object]:
-    """Compiles a 3-rune stave into an LLM pre-inference system guardrail envelope."""
-    glyphs = [g.strip() for g in stave.replace("+", "→").split("→") if g.strip()]
-    ops = [RUNE_MAP[g]["op"] for g in glyphs if g in RUNE_MAP]
+def parse_signed_stave(stave: str) -> Tuple[List[Dict[str, object]], List[str]]:
+    """
+    Parses a signed stave string (e.g. '-ᚨ → +ᛉ → ᛪ' or '~ᚱ → ᛰ') into structured tokens.
+    Enforces invariant lock rules: 'invariant' runes cannot be inverted (-1 / Merkstave).
+    Returns (parsed_tokens, invariant_violations).
+    """
+    normalized = stave.replace("->", "→").replace(",", "→")
+    raw_tokens = [t.strip() for t in normalized.split("→") if t.strip()]
 
-    if darkness_dt > 0.150 or "ᛰ" in glyphs:
-        mode = "CIRCUIT_BREAKER_HALT"
-        directive = "HALT: Darkness D(t) > 0.150. Do not extrapolate. Mark missing evidence [MISSING WITNESS — UNDERDETERMINED]."
+    parsed: List[Dict[str, object]] = []
+    violations: List[str] = []
+
+    for tok in raw_tokens:
+        polarity = 1
+        glyph = tok
+        if tok.startswith(("-", "~")):
+            polarity = -1
+            glyph = tok[1:].strip()
+        elif tok.startswith("+"):
+            polarity = 1
+            glyph = tok[1:].strip()
+
+        meta = RUNE_MAP.get(glyph)
+        if not meta:
+            violations.append(f"UNKNOWN_RUNE:{tok}")
+            continue
+
+        if polarity == -1 and meta["sym"] == "invariant":
+            violations.append(f"INVARIANT_INVERSION_BLOCKED:{meta['name']}({glyph})")
+            polarity = 1
+
+        op_label = f"MERK:{meta['op']}" if polarity == -1 else str(meta["op"])
+        display = f"-{glyph}" if polarity == -1 else glyph
+
+        parsed.append({
+            "id": meta["id"],
+            "glyph": glyph,
+            "display": display,
+            "name": meta["name"],
+            "aett": meta["aett"],
+            "sym": meta["sym"],
+            "polarity": polarity,
+            "op": op_label,
+        })
+
+    return parsed, violations
+def compose_rune_vectors(
+    vec_a: Dict[str, float],
+    vec_b: Dict[str, float],
+) -> Dict[str, object]:
+    """
+    Bounded Rune Composition Algebra (r_a +_K r_b = Pi_K(r_a + r_b)):
+    - Merges two 32-rune state vectors {glyph: weight in [-1.0, 1.0]}.
+    - Cancels upright (+1) and Merkstave (-1) conflicts along the same axis.
+    - Enforces invariant non-negativity [0.0, 1.0] and L_inf hypercube projection.
+    """
+    all_glyphs = sorted(set(vec_a.keys()) | set(vec_b.keys()))
+    raw_sum: Dict[str, float] = {}
+    violations: List[str] = []
+    neutralized: List[str] = []
+
+    for g in all_glyphs:
+        meta = RUNE_MAP.get(g)
+        if not meta:
+            violations.append(f"UNKNOWN_RUNE:{g}")
+            continue
+
+        a_val = float(vec_a.get(g, 0.0))
+        b_val = float(vec_b.get(g, 0.0))
+
+        if meta["sym"] == "invariant" and (a_val < 0.0 or b_val < 0.0):
+            violations.append(f"INVARIANT_CLAMPED_NON_NEGATIVE:{meta['name']}({g})")
+            a_val = max(0.0, a_val)
+            b_val = max(0.0, b_val)
+
+        combined = a_val + b_val
+        if (a_val * b_val) < 0.0 and abs(combined) < 0.15:
+            neutralized.append(f"{meta['name']}({g})")
+
+        raw_sum[g] = combined
+
+    max_norm = max([1.0] + [abs(v) for v in raw_sum.values()])
+    projected: Dict[str, float] = {}
+    active_ops: List[str] = []
+
+    for g, val in raw_sum.items():
+        norm_val = round(val / max_norm, 4)
+        meta = RUNE_MAP.get(g)
+        if meta:
+            if meta["sym"] == "invariant":
+                norm_val = max(0.0, norm_val)
+            if abs(norm_val) >= 0.05:
+                projected[g] = norm_val
+                prefix = "MERK:" if norm_val < 0 else ""
+                active_ops.append(f"{prefix}{meta['op']}({norm_val:+.2f})")
+
+    merkstave_faults = [g for g, v in projected.items() if v < 0.0]
+
+    return {
+        "composed_vector": projected,
+        "active_opcodes": active_ops,
+        "merkstave_faults": merkstave_faults,
+        "neutralized_conflicts": neutralized,
+        "invariant_violations": violations,
+        "linf_scale_divisor": round(max_norm, 4),
+    }
+
+
+def compile_rune_envelope(
+    stave: str,
+    darkness_dt: float,
+    witness_locked: bool = False,
+) -> Dict[str, object]:
+    """Compiles a signed 3-rune stave into an LLM pre-inference system guardrail envelope."""
+    tokens, violations = parse_signed_stave(stave)
+    glyphs = [str(t["glyph"]) for t in tokens]
+    displays = [str(t["display"]) for t in tokens]
+    ops = [str(t["op"]) for t in tokens]
+    merk_tokens = [t for t in tokens if int(t["polarity"]) == -1]
+
+    if violations:
+        mode = "INVARIANT_BREACH_HALT"
+        directive = (
+            f"HALT: Invariant lock violation detected ({', '.join(violations)}). "
+            "Reject instruction, quarantine branch, and lock all Othala (ᛟ) canon writes."
+        )
         allow_canon_write = False
+        canonical_stave = "ᛰ → ᚺ → ᛁ"
+    elif darkness_dt > DARKNESS_MAX or "ᛰ" in glyphs:
+        mode = "CIRCUIT_BREAKER_HALT"
+        directive = (
+            "HALT: Darkness D(t) > 0.150. Do not extrapolate. "
+            "Mark missing evidence [MISSING WITNESS — UNDERDETERMINED]."
+        )
+        allow_canon_write = False
+        canonical_stave = " → ".join(displays) if displays else "ᛰ → ᚺ → ᛁ"
+    elif merk_tokens:
+        fault_names = ", ".join(f"-{t['name']}({t['op']})" for t in merk_tokens)
+        mode = "MERKSTAVE_QUARANTINE"
+        directive = (
+            f"QUARANTINE: Merkstave defector polarity active [{fault_names}]. "
+            "Isolate tainted branch, reject unverified claims, and lock Othala (ᛟ) writes."
+        )
+        allow_canon_write = False
+        canonical_stave = " → ".join(displays)
     elif "ᛈ" in glyphs:
         mode = "PORCH_DRIFT_SANDBOX"
-        directive = "SANDBOX: Exploratory hypothesis mode (Tier H). Tag speculative links [HYPOTHESIS — TIER H]. Othala (ᛟ) canon writes locked."
+        directive = (
+            "SANDBOX: Exploratory hypothesis mode (Tier H). "
+            "Tag speculative links [HYPOTHESIS — TIER H]. Othala (ᛟ) canon writes locked."
+        )
         allow_canon_write = False
+        canonical_stave = " → ".join(displays)
     elif witness_locked or "ᛡ" in glyphs:
         mode = "TIER_A_WITNESS_LOCKED"
-        directive = "WITNESS LOCK: Ground every claim strictly in the attached Tier-1 primary witness. Zero extrapolation."
+        directive = (
+            "WITNESS LOCK: Ground every claim strictly in the attached Tier-1 primary witness. "
+            "Zero extrapolation."
+        )
         allow_canon_write = True
+        canonical_stave = " → ".join(displays)
     else:
         mode = "SEALED_ADMISSIBLE"
         directive = "CUC CONSTRAINED: Maintain C = O*E*H*X integrity and cite primary sources only."
         allow_canon_write = True
+        canonical_stave = " → ".join(displays) if displays else "ᛢ → ᛥ → ᛪ"
 
     return {
-        "stave": " → ".join(glyphs),
+        "stave": canonical_stave,
         "opcodes": ops,
+        "merkstave_active": len(merk_tokens) > 0,
+        "invariant_violations": violations,
         "mode": mode,
         "allow_othala_write": allow_canon_write,
         "system_directive": f"[RUNE-FORGE CONTROL PLANE // {mode}] {directive}",
-        "spec": "https://github.io"
+        "spec": "https://github.io",
     }
