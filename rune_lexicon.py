@@ -3,6 +3,7 @@
 rune_lexicon.py — Canonical 32-Rune CUC Opcode Table, Signed Vector Algebra & Envelope Compiler
 Licensed under AGPLv3 | https://github.io
 """
+import math
 from typing import Dict, List, Tuple
 
 DARKNESS_MAX = 0.150
@@ -113,8 +114,16 @@ def compose_rune_vectors(
             violations.append(f"UNKNOWN_RUNE:{g}")
             continue
 
-        a_val = float(vec_a.get(g, 0.0))
-        b_val = float(vec_b.get(g, 0.0))
+        try:
+            a_val = float(vec_a.get(g, 0.0))
+            b_val = float(vec_b.get(g, 0.0))
+        except (TypeError, ValueError, OverflowError):
+            violations.append(f"INVALID_NUMERIC_INPUT:{g}")
+            continue
+
+        if not math.isfinite(a_val) or not math.isfinite(b_val):
+            violations.append(f"INVALID_NUMERIC_INPUT:{g}")
+            continue
 
         if meta["sym"] == "invariant" and (a_val < 0.0 or b_val < 0.0):
             violations.append(f"INVARIANT_CLAMPED_NON_NEGATIVE:{meta['name']}({g})")
@@ -126,6 +135,18 @@ def compose_rune_vectors(
             neutralized.append(f"{meta['name']}({g})")
 
         raw_sum[g] = combined
+
+    if any(item.startswith("INVALID_NUMERIC_INPUT:") for item in violations):
+        invalid_fields = sorted({item.split(":", 1)[1] for item in violations if item.startswith("INVALID_NUMERIC_INPUT:")})
+        return {
+            "composed_vector": {},
+            "active_opcodes": [],
+            "merkstave_faults": [],
+            "neutralized_conflicts": [],
+            "invariant_violations": violations,
+            "invalid_numeric_fields": invalid_fields,
+            "linf_scale_divisor": None,
+        }
 
     max_norm = max([1.0] + [abs(v) for v in raw_sum.values()])
     projected: Dict[str, float] = {}
@@ -160,6 +181,25 @@ def compile_rune_envelope(
     witness_locked: bool = False,
 ) -> Dict[str, object]:
     """Compiles a signed 3-rune stave into an LLM pre-inference system guardrail envelope."""
+    try:
+        darkness_value = float(darkness_dt)
+    except (TypeError, ValueError, OverflowError):
+        darkness_value = float("nan")
+
+    if not math.isfinite(darkness_value) or not 0.0 <= darkness_value <= 1.0:
+        invalid_fields = ["darkness_dt"]
+        return {
+            "stave": "ᛰ → ᚺ → ᛁ",
+            "opcodes": [],
+            "merkstave_active": True,
+            "invariant_violations": ["INVALID_NUMERIC_INPUT:darkness_dt"],
+            "invalid_numeric_fields": invalid_fields,
+            "mode": "INVALID_NUMERIC_INPUT_HALT",
+            "allow_othala_write": False,
+            "system_directive": "[RUNE-FORGE CONTROL PLANE // INVALID_NUMERIC_INPUT_HALT] HALT: darkness_dt must be a finite number in [0, 1]. Quarantine this request and lock all Othala (ᛟ) canon writes.",
+            "spec": "https://github.io",
+        }
+
     tokens, violations = parse_signed_stave(stave)
     glyphs = [str(t["glyph"]) for t in tokens]
     displays = [str(t["display"]) for t in tokens]
@@ -174,7 +214,7 @@ def compile_rune_envelope(
         )
         allow_canon_write = False
         canonical_stave = "ᛰ → ᚺ → ᛁ"
-    elif darkness_dt > DARKNESS_MAX or "ᛰ" in glyphs:
+    elif darkness_value > DARKNESS_MAX or "ᛰ" in glyphs:
         mode = "CIRCUIT_BREAKER_HALT"
         directive = (
             "HALT: Darkness D(t) > 0.150. Do not extrapolate. "
